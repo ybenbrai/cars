@@ -623,6 +623,7 @@ export const CARS = [
       credit: 'Hypercar model from a free online download (author to be confirmed, see CREDITS.md)',
     },
     design: { headlight: 'slim', drl: 'straight', grille: 'split', tail: 'quad' },
+    look: { spoiler: 'none' },
   },
   {
     id: 'spectre',

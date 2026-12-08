@@ -753,11 +753,10 @@ export class UI {
       'colour + style',
       `${swatches(RIM_COLORS, 'rim', look.rim)}<div style="height:8px"></div>${segmented(RIM_STYLES, 'rimStyle', look.rimStyle)}`,
     );
-    const body = group(
-      'BODY',
-      '',
-      `${segmented(SPOILERS, 'spoiler', look.spoiler)}<div style="height:8px"></div>${segmented(STRIPES, 'stripe', look.stripe)}<div style="height:10px"></div>${swatches(STRIPE_COLORS, 'stripeColor', look.stripeColor)}`,
-    );
+    // Wings and stripes only fit the old procedural body; every car now has
+    // a modern body or a real model with its own fixed aero, so the picker
+    // would do nothing.
+    const body = '';
     const glass = group('WINDOW TINT', '', segmented(TINTS, 'tint', look.tint));
     const details = group(
       'DETAILS',

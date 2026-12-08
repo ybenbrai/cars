@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A stray rear wing no longer pops up when a car card is pressed a second
+  time. The old procedural wing and stripes were hidden under the modern
+  bodies and real models, but re-applying the look showed them again,
+  floating above the car. The Morelli Vento R has no wing, and the paint shop
+  no longer offers wing and stripe options that no car can use.
 - Headlights now actually light the road at night. The player's two spot beams
   were still tuned for the old lighting model, so at `22` candela they barely
   glowed on the lens. They are now about twelve times brighter with a longer,

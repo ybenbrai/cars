@@ -2371,12 +2371,16 @@ export class CarModel {
       for (const g of groups) g.visible = visible;
     }
 
+    // Legacy wings and stripes only belong on the old procedural body. A
+    // modern body or a real model hides them once; re-showing them here put a
+    // floating wing on the car the second time it was selected.
+    const legacyBody = !this.modernBody && !this.realModel;
     for (const [id, group] of this.spoilerGroups) {
-      if (group) group.visible = id === look.spoiler;
+      if (group) group.visible = legacyBody && id === look.spoiler;
     }
 
     for (const [id, group] of this.stripeGroups) {
-      if (group) group.visible = id === look.stripe;
+      if (group) group.visible = legacyBody && id === look.stripe;
     }
 
     const under = UNDERGLOWS.find((u) => u.id === look.underglow) || UNDERGLOWS[0];
