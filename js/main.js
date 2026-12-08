@@ -1406,9 +1406,7 @@ function finishRace() {
     for (const circuit of CIRCUITS) {
       if (circuit.practiceOnly || circuit.reverseOf) continue;
       if (circuit.unlockRank === store.rank && !unlocks.some((u) => u.id === circuit.id)) {
-        const hasReverse = CIRCUITS.some((c) => c.reverseOf === circuit.id);
-        const name = hasReverse ? `${circuit.name} + REVERSE` : circuit.name;
-        unlocks.push({ kind: 'circuit', id: circuit.id, name });
+        unlocks.push({ kind: 'circuit', id: circuit.id, name: circuit.name });
       }
     }
   }

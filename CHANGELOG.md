@@ -13,10 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Francorchamps, moved to the desert. 4.6 km, 2 laps, expert difficulty:
   the hairpin, the flat-out kink, the long straight, the double-left and the
   bus-stop chicane are all there (the track is flat, so no climb).
-- Circuit preview in race setup: an aerial photo of the selected map with its
-  layout, start and direction drawn on top, plus length, laps and difficulty.
-  Every circuit card shows a small layout outline, hovering a card previews it,
-  and locked circuits can be previewed (with the rank they need).
+- Race setup lists circuits one per line, each with a drawing of its layout
+  (start dot and driving direction). Reverse layouts are no longer listed;
+  career events that use them still run.
 - Seven more cars built from real 3D models, under fictional names and with
   no badges: Vogel Grandeur 580 (luxury SUV), Vogel Cirrus 63 S (sports
   saloon), Morelli Corsaro 12 (classic supercar), Kessler Razor V10 Spyder,
