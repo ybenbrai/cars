@@ -837,7 +837,7 @@ export const CARS = [
     tagline: 'A single-seater built for the circuit, not the showroom.',
     description:
       "The OW-26 is a pure racing car: a hybrid turbo V6, a carbon tub, exposed wheels and wings that press it into the tarmac. Nothing in the garage corners harder or brakes later, but it hates kerbs and rough ground.",
-    paint: '#d8dbe0',
+    paint: '#ff6b1a',
     specs: { power: 1000, weight: 798, topSpeed: 350, drivetrain: 'RWD' },
     stats: { speed: 10, accel: 10, handling: 10, drift: 3 },
     pros: ['Unmatched cornering grip', 'Explosive acceleration'],

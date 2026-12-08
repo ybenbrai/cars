@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The new real-model cars no longer look dented: they are reduced far less
+  and their shading is rebuilt cleanly (the Cirrus also gets back the
+  smoothing its model was made with). The Rampart's hood and bed cover are
+  no longer invisible, and the OW-26 keeps a logo-free two-tone livery that
+  follows the paint colour instead of being plain grey.
 - Sound could stay silent on phones: audio now also unlocks on the end of a
   tap, iPhones play game sound even in silent mode, and a saved mute is
   announced at the start of each race and on launch.

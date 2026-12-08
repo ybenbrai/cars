@@ -94,7 +94,15 @@ export async function attachRealModel(model, def) {
     if (!o.isMesh) return;
     o.receiveShadow = false;
     const role = materialRole(o.material);
-    if (role === 'paint') o.material = model.paintMat;
+    if (role === 'paint') {
+      // A greyscale livery mask on the paint (white = body colour, dark =
+      // carbon) is kept: the game's paint colour multiplies it.
+      if (o.material.map && !model.paintMat.map) {
+        model.paintMat.map = o.material.map;
+        model.paintMat.needsUpdate = true;
+      }
+      o.material = model.paintMat;
+    }
     else if (role === 'glass') o.material = model.glassMat;
     else if (role === 'rim') o.material = model.rimMat;
     else if (role === 'brake') o.material = model.tailMat;
