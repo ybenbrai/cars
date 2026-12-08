@@ -84,7 +84,8 @@ export async function attachRealModel(model, def) {
   holder.updateMatrixWorld(true);
   box.setFromObject(holder);
   const center = box.getCenter(new THREE.Vector3());
-  holder.position.set(-center.x, -box.min.y, -center.z);
+  // `lift` raises a body whose lowest point is a splitter, not a tyre.
+  holder.position.set(-center.x, -box.min.y + (def.model.lift || 0), -center.z);
   holder.updateMatrixWorld(true);
 
   // Materials: reuse the game's paint, glass, rim and lamp materials so the
@@ -185,8 +186,15 @@ export async function attachRealModel(model, def) {
     model.wheels = wheels;
     model.frontWheels = wheels.filter((w) => w.front);
   } else {
-    // No named wheels: keep the procedural ones visible.
-    for (const wheel of model.wheels) wheel.pivot.visible = true;
+    // No named wheels: keep the procedural ones, moved under the model's
+    // own wheel arches when the definition says where its axles are.
+    const axles = def.model.axles;
+    for (const wheel of model.wheels) {
+      wheel.pivot.visible = true;
+      if (!axles) continue;
+      wheel.pivot.position.z = wheel.front ? axles.front : axles.rear;
+      wheel.pivot.position.x = Math.sign(wheel.pivot.position.x || wheel.side || 1) * axles.x;
+    }
   }
   model.realModel = holder;
   model.onRealModel?.();
