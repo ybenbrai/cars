@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Circuit preview in race setup: an aerial photo of the selected map with its
+  layout, start and direction drawn on top, plus length, laps and difficulty.
+  Every circuit card shows a small layout outline, hovering a card previews it,
+  and locked circuits can be previewed (with the rank they need).
 - Seven more cars built from real 3D models, under fictional names and with
   no badges: Vogel Grandeur 580 (luxury SUV), Vogel Cirrus 63 S (sports
   saloon), Morelli Corsaro 12 (classic supercar), Kessler Razor V10 Spyder,
@@ -29,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- City circuits no longer glow with about 1,100 stuck red traffic lights. The
+  signals only cycled in free roam, so in a race every lamp stayed red. They
+  now cycle red, amber and green in races too, and race circuits only get
+  signals at crossings beside the track.
 - A stray rear wing no longer pops up when a car card is pressed a second
   time. The old procedural wing and stripes were hidden under the modern
   bodies and real models, but re-applying the look showed them again,

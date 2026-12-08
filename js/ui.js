@@ -33,6 +33,33 @@ function esc(str) {
 }
 
 /**
+ * Top-down outline of a circuit as inline SVG (north up, like the aerial
+ * photos): the layout line, a start dot and an arrow for the direction.
+ */
+function trackOutline(circuit, cls) {
+  const pts = circuit.cp;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const [x, z] of pts) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+  }
+  const W = 100, H = 62, pad = 7;
+  const k = Math.min((W - pad * 2) / Math.max(1, x1 - x0), (H - pad * 2) / Math.max(1, z1 - z0));
+  const ox = (W - (x1 - x0) * k) / 2, oz = (H - (z1 - z0) * k) / 2;
+  const P = ([x, z]) => [ox + (x - x0) * k, oz + (z - z0) * k];
+  const xy = pts.map(P);
+  const d = `M${xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join('L')}Z`;
+  const [sx, sy] = xy[0];
+  const [nx, ny] = xy[1];
+  const a = (Math.atan2(ny - sy, nx - sx) * 180) / Math.PI;
+  return `<svg class="${cls}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+    <path d="${d}" class="ol-casing"/><path d="${d}" class="ol-road"/>
+    <g transform="translate(${sx.toFixed(1)} ${sy.toFixed(1)}) rotate(${a.toFixed(0)})">
+      <circle r="2.6" class="ol-start"/><path d="M4,-2.4L8,0L4,2.4Z" class="ol-arrow"/>
+    </g>
+  </svg>`;
+}
+
+/**
  * Circuits a mode may offer. Practice-only venues (the test runway) never show
  * up in a race, time trial or online lobby, and practice lists them first.
  */
@@ -272,9 +299,22 @@ export class UI {
     });
     $('circuitList').addEventListener('click', (e) => {
       const card = e.target.closest('[data-circuit]');
-      if (!card || card.classList.contains('locked')) return;
+      if (!card) return;
+      // A locked circuit can still be looked at, just not picked.
+      if (card.classList.contains('locked')) {
+        this.renderCircuitPreview(card.dataset.circuit);
+        return;
+      }
       this.raceConfig.circuitId = card.dataset.circuit;
       this.renderRaceSetup();
+    });
+    // Desktop: hovering a card previews it; leaving the list shows the pick again.
+    $('circuitList').addEventListener('mouseover', (e) => {
+      const card = e.target.closest('[data-circuit]');
+      if (card && card.dataset.circuit !== this.previewedCircuit) this.renderCircuitPreview(card.dataset.circuit);
+    });
+    $('circuitList').addEventListener('mouseleave', () => {
+      if (this.previewedCircuit !== this.raceConfig.circuitId) this.renderCircuitPreview(this.raceConfig.circuitId);
     });
     $('timeList').addEventListener('click', (e) => {
       const button = e.target.closest('[data-time]');
@@ -952,11 +992,14 @@ export class UI {
       const classes = ['circuit-card', active ? 'active' : '', open ? '' : 'locked', fee ? 'rental' : '']
         .filter(Boolean).join(' ');
       return `<button class="${classes}" data-circuit="${circuit.id}" ${open ? '' : 'aria-disabled="true"'}>
+        ${trackOutline(circuit, 'circuit-thumb')}
         <strong>${circuit.name}</strong>
         <small>${circuit.location} · ${detail}</small>
         <div class="circuit-tags">${circuit.features.map((f) => `<span>${f}</span>`).join('')}</div>
       </button>`;
     }).join('');
+
+    this.renderCircuitPreview(this.raceConfig.circuitId);
 
     $('difficultyList').innerHTML = DIFFICULTIES.map((diff) => `
       <button class="seg ${diff.id === this.raceConfig.difficulty ? 'active' : ''}" data-difficulty="${diff.id}">${diff.label}</button>
@@ -973,6 +1016,39 @@ export class UI {
     range.value = String(this.raceConfig.opponents);
     $('opponentCount').textContent = aiMode ? String(this.raceConfig.opponents) : '—';
     this.renderSummary();
+  }
+
+  /** Big preview of a circuit: aerial photo, layout, and the key facts. */
+  renderCircuitPreview(circuitId) {
+    const root = $('circuitPreview');
+    if (!root || !this.store) return;
+    const circuit = getCircuit(circuitId);
+    this.previewedCircuit = circuit.id;
+    const mode = getMode(this.raceConfig.mode);
+    const open = this.store.circuitUnlocked(circuit.id) || ['practice', 'drift', 'roam'].includes(mode.id);
+    const photo = `assets/maps/${circuit.reverseOf || circuit.id}.webp`;
+    const facts = [
+      `${circuit.lengthKm} KM`,
+      circuit.practiceOnly ? 'TEST TRACK' : `${circuit.laps} LAPS`,
+      circuit.difficultyLabel.toUpperCase(),
+      circuit.reverseOf ? 'REVERSE' : '',
+    ].filter(Boolean);
+    const picked = circuit.id === this.raceConfig.circuitId;
+    const status = !open
+      ? `LOCKED · REACH ${(RANK_LABELS[circuit.unlockRank] || 'LOCKED').toUpperCase()}`
+      : picked ? 'SELECTED' : 'PREVIEW';
+    root.innerHTML = `
+      <div class="preview-photo">
+        <img src="${photo}" alt="Aerial view of ${esc(circuit.name)}" loading="lazy" />
+        ${trackOutline(circuit, 'preview-map')}
+        <span class="preview-status ${open ? (picked ? 'picked' : '') : 'locked'}">${status}</span>
+      </div>
+      <div class="preview-info">
+        <strong>${circuit.name}</strong>
+        <small>${circuit.location}</small>
+        <p>${esc(circuit.subtitle || '')}</p>
+        <div class="preview-facts">${facts.map((f) => `<span>${f}</span>`).join('')}</div>
+      </div>`;
   }
 
   renderSummary() {

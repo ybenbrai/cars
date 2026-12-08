@@ -6,7 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 import { createTrack } from './track.js';
 import { createEnvironment, populateScenery } from './scenery.js';
-import { CityWorld } from './cityWorld.js';
+import { CityWorld, cycleSignalLamps } from './cityWorld.js';
 import { GarageScene } from './garageScene.js';
 import { Car } from './car.js';
 import { CarModel } from './carModel.js';
@@ -2090,6 +2090,12 @@ function tick(now, ms) {
   race.rain?.update(dt, camera);
   race.track.update(dt, race.nextGate ?? 1);
   race.roamWorld?.update(dt, race.player?.car);
+  // City circuits keep their junction signals cycling during a race too.
+  const citySignals = !race.roamWorld && world?.scenery?.city?.lights?.sets;
+  if (citySignals) {
+    race.signalClock = (race.signalClock || 0) + dt;
+    cycleSignalLamps(citySignals, race.signalClock);
+  }
   updateCamera(dt);
   composer.render();
   if (state === 'racing') {

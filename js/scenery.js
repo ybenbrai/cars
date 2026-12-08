@@ -1057,6 +1057,7 @@ export function populateScenery(scene, track, circuit, options = {}) {
     // The same phase sets drive signal heads at every painted grid crossing.
     // Each junction gets one head per approach direction, placed on the right
     // kerb and facing the traffic that has to obey it.
+    const SIGNAL_RANGE = 45;
     const gridSpots = [[], []];
     for (const vertical of grid.vertical) {
       for (const horizontal of grid.horizontal) {
@@ -1064,6 +1065,9 @@ export function populateScenery(scene, track, circuit, options = {}) {
         const z = horizontal.pos;
         if (Math.abs(x) > extent - 8 || Math.abs(z) > extent - 8) continue;
         if (!isBoulevardLine(x) && !isBoulevardLine(z)) continue;
+        // On a race circuit only the crossings beside the track get signals;
+        // hundreds of distant heads were just a field of red dots.
+        if (!roam && track.distanceToTrack(x, z) > SIGNAL_RANGE) continue;
         const hx = roadWidthAt(x) / 2;
         const hz = roadWidthAt(z) / 2;
         for (const dir of [-1, 1]) {

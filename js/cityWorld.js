@@ -29,6 +29,24 @@ const PEDESTRIAN_SPEED = 1.5;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+const signalPhase = (elapsed, group) => ((elapsed + group * SIGNAL_CYCLE / 2) % SIGNAL_CYCLE) / SIGNAL_CYCLE;
+
+/**
+ * Light the red, amber or green lamp of each signal phase set. Used by the
+ * roam city and by race circuits that pass through the city grid: without
+ * it every lamp stays at its built state, a wall of bright reds.
+ */
+export function cycleSignalLamps(sets, elapsed) {
+  for (let g = 0; g < sets.length; g++) {
+    const phase = signalPhase(elapsed, g);
+    const green = phase < GREEN_TIME / SIGNAL_CYCLE;
+    const amber = !green && phase < (GREEN_TIME + AMBER_TIME) / SIGNAL_CYCLE;
+    sets[g].red.emissiveIntensity = !green && !amber ? 3.4 : 0.25;
+    sets[g].amber.emissiveIntensity = amber ? 3.2 : 0.25;
+    sets[g].green.emissiveIntensity = green ? 3.0 : 0.25;
+  }
+}
+
 export class CityWorld {
   constructor(scene, track, city) {
     this.scene = scene;
@@ -87,12 +105,12 @@ export class CityWorld {
   }
 
   isGreen(group) {
-    const phase = ((this.elapsed + group * SIGNAL_CYCLE / 2) % SIGNAL_CYCLE) / SIGNAL_CYCLE;
+    const phase = signalPhase(this.elapsed, group);
     return phase < GREEN_TIME / SIGNAL_CYCLE;
   }
 
   isAmber(group) {
-    const phase = ((this.elapsed + group * SIGNAL_CYCLE / 2) % SIGNAL_CYCLE) / SIGNAL_CYCLE;
+    const phase = signalPhase(this.elapsed, group);
     return phase >= GREEN_TIME / SIGNAL_CYCLE
       && phase < (GREEN_TIME + AMBER_TIME) / SIGNAL_CYCLE;
   }
@@ -448,14 +466,7 @@ export class CityWorld {
 
   update(dt, player) {
     this.elapsed += dt;
-    for (let g = 0; g < this.lightSets.length; g++) {
-      const set = this.lightSets[g];
-      const green = this.isGreen(g);
-      const amber = this.isAmber(g);
-      set.red.emissiveIntensity = !green && !amber ? 3.4 : 0.25;
-      set.amber.emissiveIntensity = amber ? 3.2 : 0.25;
-      set.green.emissiveIntensity = green ? 3.0 : 0.25;
-    }
+    cycleSignalLamps(this.lightSets, this.elapsed);
 
     for (const t of this.traffic) {
       if (t.turnTimer > 0) {
