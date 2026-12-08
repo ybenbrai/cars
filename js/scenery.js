@@ -527,10 +527,16 @@ export function populateScenery(scene, track, circuit, options = {}) {
     trackRadius = Math.max(trackRadius, Math.hypot(sample.point.x, sample.point.z));
   }
 
+  // Scenery rings were sized for compact circuits (~350 m across). A long
+  // desert circuit spreads them over its whole footprint instead.
+  let reach = 0;
+  for (const smp of track.samples) reach = Math.max(reach, Math.hypot(smp.point.x, smp.point.z));
+  const spread = circuit.theme === 'desert' ? Math.max(1, reach / 380) : 1;
+
   function spot(minTrackDist, minRadius, maxRadius) {
     for (let attempt = 0; attempt < 70; attempt++) {
       const angle = Math.random() * Math.PI * 2;
-      const radius = minRadius + Math.random() * (maxRadius - minRadius);
+      const radius = (minRadius + Math.random() * (maxRadius - minRadius)) * spread;
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
       if (track.distanceToTrack(x, z) < minTrackDist) continue;
@@ -574,11 +580,14 @@ export function populateScenery(scene, track, circuit, options = {}) {
   ];
 
   if (!roam && (circuit.theme === 'coast' || circuit.theme === 'desert')) {
+    // The backdrop ring sits outside the whole circuit, however big it is.
+    const ringIn = Math.max(470, reach + 140);
     for (let i = 0; i < (circuit.theme === 'coast' ? 16 : 20); i++) {
       const angle = (i / 16) * Math.PI * 2 + Math.random() * 0.35;
-      const radius = 470 + Math.random() * 280;
+      const radius = ringIn + Math.random() * 280;
       const height = 30 + Math.random() * 95;
       const base = 26 + Math.random() * 62;
+      if (track.distanceToTrack(Math.cos(angle) * radius, Math.sin(angle) * radius) < base + 60) continue;
       const geo = new THREE.CylinderGeometry(base * (0.4 + Math.random() * 0.3), base, height, 5 + Math.floor(Math.random() * 3), 2);
       const mesa = new THREE.Mesh(geo, mesaMats[i % mesaMats.length]);
       mesa.position.set(Math.cos(angle) * radius, height / 2 - 6, Math.sin(angle) * radius);
@@ -652,11 +661,12 @@ export function populateScenery(scene, track, circuit, options = {}) {
   // ── theme detail
   if (!roam && (circuit.theme === 'coast' || circuit.theme === 'desert')) {
     const duneMat = new THREE.MeshStandardMaterial({ color: 0xb0845d, roughness: 1, flatShading: true });
-    for (let i = 0; i < 30; i++) {
-      const s = spot(42, 170, 480);
+    for (let i = 0; i < Math.round(30 * spread); i++) {
+      const r = 20 + Math.random() * 38;
+      // Clear of the road edge by the dune's whole footprint.
+      const s = spot(r * 1.3 + circuit.width + 10, 170, 480);
       if (!s) continue;
       const dune = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 0), duneMat);
-      const r = 20 + Math.random() * 38;
       dune.scale.set(r, 3 + Math.random() * 8, r * (0.6 + Math.random() * 0.7));
       dune.position.set(s.x, -1, s.z);
       dune.rotation.y = Math.random() * Math.PI;

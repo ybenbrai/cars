@@ -73,6 +73,11 @@ export class AudioEngine {
     }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
+    // iPhone: web audio is "ambient" by default, so the silent switch mutes
+    // the whole game. A game's sound is playback, like a video's.
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    } catch { /* older Safari */ }
     const ctx = new Ctx();
     this.ctx = ctx;
 

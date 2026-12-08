@@ -795,6 +795,10 @@ function launchRace(setup, entrants, { countdown = 3, online: onlineState = null
   audio.resume();
   audio.setMusic(false);
   audio.setProfile(playerEntrant.def.category, playerEntrant.upgrades);
+  // A saved mute (the M key or the ♪ button) is easy to forget: say so.
+  const silent = audio.muted ? ['SOUND IS OFF', 'PRESS M OR TAP ✕ TO TURN IT ON']
+    : (store?.data.settings.volume ?? 1) <= 0.02 ? ['SOUND VOLUME IS 0', 'RAISE IT IN THE PAUSE MENU'] : null;
+  if (silent) setTimeout(() => hud.toast(...silent), 900);
 
   disposeRace();
   // An unclaimed daily reward stays claimable back in the garage.
@@ -2840,7 +2844,9 @@ document.addEventListener('visibilitychange', () => {
 // session: a context can be created suspended, or suspended again later by the
 // OS or a tab switch, and a one-shot listener would leave the game silent.
 const unlockAudio = () => { audio.resume(); };
-for (const type of ['pointerdown', 'keydown', 'touchstart']) {
+// Phones only count the end of a tap (touchend / pointerup / click) as the
+// gesture that may start audio, so listen for those as well.
+for (const type of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown']) {
   window.addEventListener(type, unlockAudio, true);
 }
 
@@ -2877,6 +2883,7 @@ async function boot() {
 
   audio.setMuted(!!store.data.settings.muted);
   ui.setMuted(audio.muted);
+  if (audio.muted) ui.notice('SOUND IS OFF · TAP ✕ AT THE TOP OR PRESS M TO TURN IT ON', 'warn', 6000);
 
   if (store.profile) enterGarage();
   else {

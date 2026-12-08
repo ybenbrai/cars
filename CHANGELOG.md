@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- New circuit, **Sable Ring**: a real grand-prix layout traced from Spa-
+  Francorchamps, moved to the desert. 4.6 km, 2 laps, expert difficulty:
+  the hairpin, the flat-out kink, the long straight, the double-left and the
+  bus-stop chicane are all there (the track is flat, so no climb).
 - Circuit preview in race setup: an aerial photo of the selected map with its
   layout, start and direction drawn on top, plus length, laps and difficulty.
   Every circuit card shows a small layout outline, hovering a card previews it,
@@ -33,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Sound could stay silent on phones: audio now also unlocks on the end of a
+  tap, iPhones play game sound even in silent mode, and a saved mute is
+  announced at the start of each race and on launch.
+- Desert scenery (backdrop mesas and big dunes) no longer lands on the road
+  of a large circuit.
 - City circuits no longer glow with about 1,100 stuck red traffic lights. The
   signals only cycled in free roam, so in a race every lamp stayed red. They
   now cycle red, amber and green in races too, and race circuits only get

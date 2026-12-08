@@ -41,4 +41,10 @@ These cars are based on real cars and appear under fictional names with no
 manufacturer logos. The car shapes may still be protected by their makers'
 design rights or trademarks.
 
+## Circuit layouts
+
+- **Sable Ring** follows the centreline of the Circuit de Spa-Francorchamps
+  from [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits)
+  (MIT licence), scaled to 66%, smoothed and moved to a fictional desert.
+
 All other cars are generated procedurally by the game's own code.
