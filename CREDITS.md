@@ -23,7 +23,21 @@
   are used on the Outlaw and Vento), materials replaced by the game's own,
   no badges or logos, compressed with meshopt.
 
-These four are based on real cars and appear under fictional names with no
+- **Veltra OW-26** uses the "Formula 1" model by **Dil Afroze Ahmad**, who
+  asks that his name be mentioned when the model is used. Changes: textures
+  not used (game paint instead), wheels separated so they turn, polygon count
+  halved, compressed with meshopt.
+- **Vogel Grandeur 580**, **Vogel Cirrus 63 S**, **Morelli Corsaro 12**,
+  **Kessler Razor V10 Spyder**, **Virano Gruppo B** and **Voltara Rampart** use
+  free models downloaded by the project owner (`Mercedes Benz GLS 580`,
+  `Mercedes AMG C63`, `Ferarri Testarossa`, `Audi R8 V10 Spyder`,
+  `Lancia Delta`, `cybertruck (final)`). **Their authors and licences are still
+  to be confirmed**; add the source links here when known. Changes: badges,
+  logos, scenery and duplicate geometry removed, wheels separated so they turn,
+  polygon count reduced, materials replaced by the game's own, compressed with
+  meshopt.
+
+These cars are based on real cars and appear under fictional names with no
 manufacturer logos. The car shapes may still be protected by their makers'
 design rights or trademarks.
 

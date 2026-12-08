@@ -168,7 +168,7 @@ test('cosmetic palettes use validated hex colours', () => {
 });
 
 test('no real car brand names appear in the catalogue', () => {
-  const brands = /toyota|volkswagen|\bvw\b|honda|bmw|mercedes|\bamg\b|audi|subaru|\bford\b|porsche|range rover|land rover|dodge|mazda|mclaren|ferrari|lamborghini|bugatti|nissan|chevrolet|jeep|koenigsegg|pagani|mustang|senna|agera/i;
+  const brands = /toyota|volkswagen|\bvw\b|honda|bmw|mercedes|\bamg\b|audi|subaru|\bford\b|porsche|range rover|land rover|dodge|mazda|mclaren|ferrari|lamborghini|bugatti|nissan|chevrolet|jeep|koenigsegg|pagani|mustang|senna|agera|lancia|tesla|cybertruck|testarossa|\bgls\b|\bc63\b|\br8\b/i;
   for (const car of CARS) {
     for (const text of [car.name, car.klass, car.tagline, car.description, car.model?.credit, ...(car.pros || []), ...(car.cons || [])]) {
       assert.ok(!brands.test(text || ''), `${car.id}: ${text}`);

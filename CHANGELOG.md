@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Seven more cars built from real 3D models, under fictional names and with
+  no badges: Vogel Grandeur 580 (luxury SUV), Vogel Cirrus 63 S (sports
+  saloon), Morelli Corsaro 12 (classic supercar), Kessler Razor V10 Spyder,
+  Virano Gruppo B (rally legend), Veltra OW-26 (open-wheel racer) and Voltara
+  Rampart (electric pickup). Every one has four wheels that spin and steer.
 - Four new cars built from real 3D models: Nordvik Aegis R, Ashcombe Spectre LM
   and Morelli Vento R (hypercars) and Longhorn Outlaw GT (muscle).
 - Everyone who opens the game is now connected to the online lobby. Signed-out
