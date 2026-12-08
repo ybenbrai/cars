@@ -17,8 +17,14 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SAVE_LIMIT = 512 * 1024;
 const AUTH_WINDOW_MS = 60 * 1000;
 const AUTH_ATTEMPTS = 30;
-const MP_PER_IP = 8;
+const MP_PER_IP = 16;
 const MP_MSG_RATE = 80;
+
+/** A signed-out driver: a random id and a numbered guest name. */
+function guestUser() {
+  const n = crypto.getRandomValues(new Uint16Array(1))[0] % 9000 + 1000;
+  return { id: `guest_${randomHex(6)}`, username: `Guest ${n}`, guest: true };
+}
 const MAX_REPLAYS = 40; // keep the newest online race recordings
 const PBKDF2_ITERATIONS = 100_000; // Workers' WebCrypto maximum
 const USERNAME_RE = /^[A-Za-z0-9_.-]{3,16}$/;
@@ -511,8 +517,8 @@ export class GameServer {
       try { originHost = new URL(origin).host; } catch { /* rejected below */ }
       if (originHost !== new URL(request.url).host) return new Response('Forbidden', { status: 403 });
     }
-    const user = await this.currentUser(request);
-    if (!user) return new Response('Unauthorized', { status: 401 });
+    // Signed-out visitors race as a guest with a server-picked name.
+    const user = (await this.currentUser(request)) || guestUser();
     if (!(await this.admin.settings()).onlineOpen) return new Response('Online play is paused', { status: 503 });
     const ip = request.headers.get('CF-Connecting-IP') || 'local';
     if ((this.perIp.get(ip) || 0) >= MP_PER_IP) return new Response('Too Many Requests', { status: 429 });
@@ -524,6 +530,7 @@ export class GameServer {
       id: `p_${randomHex(6)}`,
       userId: user.id,
       username: user.username,
+      guest: !!user.guest,
       send: (message) => { try { ws.send(JSON.stringify(message)); } catch { /* closed */ } },
       close: (code, reason) => { try { ws.close(code, reason); } catch { /* closed */ } },
     };

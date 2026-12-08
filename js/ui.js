@@ -437,6 +437,8 @@ export class UI {
         this.cb.onOnline?.('config', { circuitId: button.dataset.value });
       } else if (action === 'visibility') {
         this.cb.onOnline?.('config', { public: button.dataset.value === '1' });
+      } else if (action === 'bots') {
+        this.cb.onOnline?.('config', { bots: button.dataset.value === '1' });
       } else if (action === 'copy') {
         navigator.clipboard?.writeText(button.dataset.value).then(
           () => this.notice('Room code copied', 'ok'),
@@ -470,6 +472,26 @@ export class UI {
         this.cb.onOnline?.('list');
       } else {
         this.cb.onOnline?.(action);
+      }
+    });
+    $('liveNow')?.addEventListener('click', (e) => {
+      const button = e.target.closest('[data-live]');
+      if (!button || button.disabled) return;
+      const action = button.dataset.live;
+      if (action === 'toggle') {
+        const el = $('liveNow');
+        el.classList.toggle('collapsed');
+        try { localStorage.setItem('sunset-drift-live-collapsed', el.classList.contains('collapsed') ? '1' : '0'); } catch { /* private mode */ }
+      } else if (action === 'join') {
+        this.setTab('online');
+        this.cb.onOnline?.('join', { code: button.dataset.value });
+      } else if (action === 'roam') {
+        this.setTab('online');
+        this.cb.onOnline?.('roam');
+      } else if (action === 'quick') {
+        this.cb.onOnline?.('quickpublic');
+      } else if (action === 'open') {
+        this.setTab('online');
       }
     });
     $('onlinePanel').addEventListener('keydown', (e) => {
@@ -1383,14 +1405,6 @@ export class UI {
       </div>`;
       return;
     }
-    if (!auth.isAccount) {
-      root.innerHTML = `${intro}<div class="online-card notice-card">
-        <strong>SIGN IN TO RACE ONLINE</strong>
-        <span>Your username is shown to other drivers, so online races need an account.</span>
-        <button class="btn primary" data-online="signin">SIGN IN / REGISTER</button>
-      </div>`;
-      return;
-    }
     if (client.status === 'connecting') {
       root.innerHTML = `${intro}<div class="online-card"><strong>CONNECTING…</strong><span>Reaching the online lobby.</span></div>`;
       return;
@@ -1429,6 +1443,7 @@ export class UI {
           <div class="section-head"><span>TOP RANKED DRIVERS</span>${this.ranked.lastChampions?.length ? `<span>LAST CHAMPION: ${esc(this.ranked.lastChampions[0].username)}</span>` : ''}</div>
           <ol class="standings">${this.ranked.top.slice(0, 5).map((r, i) => `<li class="${r.username === auth.displayName ? 'me' : ''}"><b>#${i + 1}</b><span>${esc(r.username)} <small>${esc(r.division)}</small></span><em>${r.rating}</em></li>`).join('')}</ol>
         </section>` : ''}
+        ${this.liveRacesSection(client)}
         <section class="online-open">
           <div class="section-head"><span>OPEN PUBLIC ROOMS</span><button class="link-btn" data-online="refresh">REFRESH</button></div>
           ${(client.publicRooms || []).length ? client.publicRooms.map((r) => `
@@ -1444,8 +1459,15 @@ export class UI {
             <button class="btn ghost" data-online="join">JOIN</button>
           </div>
         </div>
-        ${this.friendsSection(false)}
-        <div class="online-foot">Signed in as <b>${esc(auth.displayName)}</b> · racing the <b>${esc(store?.selectedCar.name || '')}</b></div>`;
+        ${this.whoIsOnline(client)}
+        ${auth.isAccount ? this.friendsSection(false) : ''}
+        ${auth.isAccount
+    ? `<div class="online-foot">Signed in as <b>${esc(auth.displayName)}</b> · racing the <b>${esc(store?.selectedCar.name || '')}</b></div>`
+    : `<div class="online-card notice-card">
+          <strong>RACING AS ${esc((client.name || 'GUEST').toUpperCase())}</strong>
+          <span>Guests race online with a temporary name. Sign in to keep your name, ranking and friends.</span>
+          <button class="btn ghost" data-online="signin">SIGN IN / REGISTER</button>
+        </div>`}`;
       return;
     }
 
@@ -1457,12 +1479,19 @@ export class UI {
     const players = room.players.map((p) => `
       <div class="online-player ${p.id === client.id ? 'me' : ''}">
         <i style="background:${esc(p.look?.paint || '#ffc46b')}"></i>
-        <span class="who"><b>${esc(p.name)}</b><small>${esc(getCar(p.carId).name)}</small></span>
+        <span class="who"><b>${esc(p.name)}${p.guest ? '<span class="guest-tag">GUEST</span>' : ''}</b><small>${esc(getCar(p.carId).name)}</small></span>
         <span class="tag ${roam ? (p.id === client.id ? 'ready' : 'waiting') : (p.host ? 'host' : p.ready ? 'ready' : 'waiting')}">${roam ? (p.id === client.id ? 'YOU' : 'DRIVER') : (p.host ? 'HOST' : p.ready ? 'READY' : 'NOT READY')}</span>
         ${p.id === client.id ? '' : `<button class="link-btn report-btn" data-online="report" data-value="${esc(p.name)}" title="Report this driver">REPORT</button>`}
       </div>`).join('');
-    const empty = Array.from({ length: Math.max(0, room.size - room.players.length) }, () => `
-      <div class="online-player empty"><i></i><span class="who"><small>Open slot</small></span></div>`).join('');
+    const bots = (room.bots || []).map((b) => `
+      <div class="online-player bot">
+        <i style="background:${esc(b.look?.paint || '#5ce1e6')}"></i>
+        <span class="who"><b>${esc(b.name)}</b><small>${esc(getCar(b.carId).name)}</small></span>
+        <span class="tag">BOT</span>
+      </div>`).join('');
+    const openSeats = Math.max(0, room.size - room.players.length - (room.bots || []).length);
+    const empty = Array.from({ length: openSeats }, () => `
+      <div class="online-player empty"><i></i><span class="who"><small>${room.fillBots && !roam ? 'Open seat · a bot fills it at the start' : 'Open slot'}</small></span></div>`).join('');
 
     const circuits = CIRCUITS.filter((c) => !c.practiceOnly).map((c) => {
       const allowed = this.store?.circuitUnlocked(c.id);
@@ -1485,10 +1514,18 @@ export class UI {
           <button class="seg ${room.public ? '' : 'active'}" data-online="visibility" data-value="0">Private</button>
           <button class="seg ${room.public ? 'active' : ''}" data-online="visibility" data-value="1">Public</button>
         </div></div>
+      </section>
+      <section class="setup-section">
+        <div class="section-head"><span>BOTS</span><span>Fill empty seats</span></div>
+        <div class="segmented">
+          <button class="seg ${room.fillBots ? 'active' : ''}" data-online="bots" data-value="1">Bots on</button>
+          <button class="seg ${room.fillBots ? '' : 'active'}" data-online="bots" data-value="0">Humans only</button>
+        </div>
+        <p class="custom-note">${room.fillBots ? 'Bots fill the empty seats so you can start right away. Anyone who joins later takes over a bot mid-race.' : 'Only real drivers. You need at least one more driver to start.'}</p>
       </section>` : `
       <div class="setup-summary">
         <div class="summary-row"><span>CIRCUIT</span><strong>${esc(circuit.name)} · ${circuit.lengthKm} km</strong></div>
-        <div class="summary-row"><span>RACE</span><strong>${room.laps} laps · ${room.public ? 'Public' : 'Private'} room</strong></div>
+        <div class="summary-row"><span>RACE</span><strong>${room.laps} laps · ${room.public ? 'Public' : 'Private'} room${room.fillBots ? ' · bots fill empty seats' : ''}</strong></div>
       </div>`;
 
     let primary;
@@ -1497,7 +1534,9 @@ export class UI {
     } else if (racing) {
       primary = `<button class="btn primary wide" disabled>RACE IN PROGRESS</button>`;
     } else if (isHost) {
-      const hint = room.players.length < 2 ? 'WAITING FOR DRIVERS' : room.canStart ? 'START RACE' : 'WAITING FOR READY';
+      const hint = room.canStart
+        ? (room.players.length < 2 ? 'START WITH BOTS' : 'START RACE')
+        : room.players.length < 2 ? 'WAITING FOR DRIVERS' : 'WAITING FOR READY';
       primary = `<button class="btn primary wide" data-online="start" ${room.canStart ? '' : 'disabled'}>${hint} <span>→</span></button>`;
     } else {
       primary = me?.ready
@@ -1519,11 +1558,104 @@ export class UI {
           <button class="btn primary" data-online="share" data-value="${esc(room.code)}">SHARE INVITE LINK</button>
         </div>
       </div>` : ''}
-      <div class="online-players">${players}${empty}</div>
+      <div class="online-players">${players}${bots}${empty}</div>
       ${hostControls}
       ${primary}
       ${!racing ? this.friendsSection(true) : ''}
       <div class="online-foot">${roam ? 'Leave the city to stop driving with the other players.' : 'Change your car in the CARS tab before the race starts.'}</div>`;
+  }
+
+  /** Races under way that a newcomer can drop into by taking a bot's seat. */
+  liveRacesSection(client) {
+    const live = client.liveRaces || [];
+    if (!live.length) return '';
+    return `<section class="online-open">
+      <div class="section-head"><span>LIVE RACES</span><span>${live.length} RUNNING</span></div>
+      ${live.map((r) => `<div class="open-room">
+        <span><b>${esc(getCircuit(r.circuitId).name)} · LAP ${r.lap}/${r.laps}</b>
+          <small>${r.players} driver${r.players === 1 ? '' : 's'}${r.bots ? ` · ${r.bots} bot${r.bots === 1 ? '' : 's'}` : ''} · ${esc(r.host)}'s room</small></span>
+        ${r.joinable
+    ? `<button class="btn primary" data-online="joinlisted" data-value="${esc(r.code)}">TAKE A BOT'S SEAT</button>`
+    : '<span class="tag waiting">FULL</span>'}
+      </div>`).join('')}
+    </section>`;
+  }
+
+  /** Everyone connected right now: accounts and guests. */
+  whoIsOnline(client) {
+    const p = client.presence || { total: 0, players: [] };
+    if (!p.total) return '';
+    const label = { racing: 'racing', city: 'in the city', lobby: 'in a lobby', menu: 'in the garage' };
+    return `<section class="online-open">
+      <div class="section-head"><span>WHO'S ONLINE</span><span>${p.total} DRIVER${p.total === 1 ? '' : 'S'}</span></div>
+      <div class="live-players">${p.players.map((x) => `<span class="live-player ${x.status} ${x.guest ? 'guest' : ''}" title="${esc(label[x.status] || '')}"><i></i>${esc(x.name)}${x.name === client.name ? ' (you)' : ''}</span>`).join('')}
+        ${p.total > p.players.length ? `<span class="live-player">+${p.total - p.players.length} more</span>` : ''}</div>
+    </section>`;
+  }
+
+  /**
+   * The LIVE NOW panel on the garage stage: how many drivers are online,
+   * which races can be joined right now and a one-tap way in. Hidden on
+   * static hosts where there is no game server.
+   */
+  renderLive(client) {
+    const el = $('liveNow');
+    const badge = $('tabLive');
+    if (!el) return;
+    const p = client.presence || { total: 0, players: [] };
+    if (!client.connected) {
+      el.classList.add('hidden');
+      badge?.classList.add('hidden');
+      return;
+    }
+    if (badge) {
+      badge.textContent = `● ${p.total}`;
+      badge.classList.toggle('hidden', !p.total);
+    }
+    try {
+      if (!this.liveInit) {
+        this.liveInit = true;
+        const pref = localStorage.getItem('sunset-drift-live-collapsed');
+        // Small phones start folded so the car stays visible.
+        if (pref === '1' || (pref === null && window.matchMedia?.('(max-width: 560px)').matches)) el.classList.add('collapsed');
+      }
+    } catch { /* private mode */ }
+    const live = (client.liveRaces || []).filter((r) => r.joinable);
+    const lobbies = client.publicRooms || [];
+    const inCity = p.players.filter((x) => x.status === 'city').length;
+    const racing = (client.liveRaces || []).length;
+    const others = p.players.filter((x) => x.name !== client.name);
+    const label = { racing: 'racing', city: 'in the city', lobby: 'in a lobby', menu: 'in the garage' };
+    const rows = [
+      ...live.slice(0, 3).map((r) => `<div class="live-race hot">
+        <span><b>🏁 ${esc(getCircuit(r.circuitId).name)}</b><small>Lap ${r.lap}/${r.laps} · ${r.players} driver${r.players === 1 ? '' : 's'} · ${r.bots} bot${r.bots === 1 ? '' : 's'}</small></span>
+        <button class="btn primary" data-live="join" data-value="${esc(r.code)}">JOIN NOW</button>
+      </div>`),
+      ...lobbies.slice(0, 2).map((r) => `<div class="live-race">
+        <span><b>${esc(r.host)}'s room</b><small>${esc(getCircuit(r.circuitId).name)} · waiting ${r.players}/${r.size}</small></span>
+        <button class="btn ghost" data-live="join" data-value="${esc(r.code)}">JOIN</button>
+      </div>`),
+      inCity ? `<div class="live-race">
+        <span><b>City roam</b><small>${inCity} driving downtown</small></span>
+        <button class="btn ghost" data-live="roam">DRIVE</button>
+      </div>` : '',
+    ].filter(Boolean);
+    const room = client.room;
+    el.innerHTML = `
+      <button class="live-head" data-live="toggle" aria-label="Show or hide who is online">
+        <i class="live-dot"></i><b>LIVE</b>
+        <span>${p.total} online${racing ? ` · ${racing} race${racing === 1 ? '' : 's'}` : ''}</span><em>▾</em>
+      </button>
+      <div class="live-body">
+        ${room ? `<div class="live-race hot"><span><b>You're in room ${esc(room.code)}</b><small>${room.mode === 'roam' ? 'City roam' : esc(getCircuit(room.circuitId).name)}</small></span>
+          <button class="btn primary" data-live="open">OPEN</button></div>` : ''}
+        ${rows.length ? `<div class="live-section">JOIN A RACE</div>${rows.join('')}` : '<p class="live-note">No races running right now. Start one and anyone who opens the game can jump in.</p>'}
+        ${others.length ? `<div class="live-section">DRIVERS ONLINE</div>
+          <div class="live-players">${others.slice(0, 10).map((x) => `<span class="live-player ${x.status} ${x.guest ? 'guest' : ''}" title="${esc(label[x.status] || '')}"><i></i>${esc(x.name)}</span>`).join('')}
+          ${others.length > 10 ? `<span class="live-player">+${others.length - 10} more</span>` : ''}</div>` : ''}
+        ${room ? '' : `<button class="btn primary live-cta" data-live="quick">RACE ONLINE NOW <span>→</span></button>`}
+      </div>`;
+    el.classList.remove('hidden');
   }
 
   /** Friends list; in a room each online friend gets an INVITE button. */

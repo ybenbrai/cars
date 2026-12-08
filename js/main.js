@@ -265,7 +265,9 @@ async function adoptAccount() {
   } else if (state === 'profile') {
     ui.setAuthState(auth, store);
   }
-  if (ui.tab === 'online') handleOnline('connect');
+  // A guest connection becomes this account's: reconnect under the new name.
+  if (online.status !== 'offline' && online.guest) online.disconnect();
+  handleOnline('connect');
   tryPendingRoom();
   // After the account's own save is in place, so inbox credits land there.
   showInbox();
@@ -839,6 +841,9 @@ function launchRace(setup, entrants, { countdown = 3, online: onlineState = null
       lastLapStart: 0,
       // Grid order before the first standings update (countdown minimap).
       position: entrant.slot + 1,
+      // Online bots: driven here by AI or relayed from the bot driver.
+      botId: entrant.botId || null,
+      botSeed: entrant.driverSeed ?? entrant.slot + 1,
     };
     if (setup.conditions?.weather === 'rain') {
       // Wet tarmac: every car on the grid loses the same grip, braking and
@@ -1104,6 +1109,8 @@ function onCross(racer) {
     if (racer.crossings > race.laps && !racer.finished) {
       racer.finished = true;
       racer.finishTime = race.time;
+      // An online bot this machine drives: the server keeps the order.
+      if (race.online && racer.botId) online.botFinish(racer.botId);
     }
     return;
   }
@@ -1127,6 +1134,21 @@ function onCross(racer) {
     race.sectors?.start(race.time, racer.car.trackInfo?.dist ?? 0);
     hud.setLap(1, race.laps);
     race.ghostRec?.start();
+    return;
+  }
+
+  // A late joiner's first lap started under a bot: it is not a real lap
+  // time, so it never counts as a best lap.
+  if (race.partialLap) {
+    race.partialLap = false;
+    race.lapStart = race.time;
+    const done = racer.crossings - 1;
+    if (done >= race.laps) {
+      finishRace();
+      return;
+    }
+    hud.toast(`LAP ${done} COMPLETE`, '');
+    hud.setLap(done + 1, race.laps);
     return;
   }
 
@@ -1894,6 +1916,9 @@ function tick(now, ms) {
     if (race.online) {
       if (race.remotes.length) updateRemotes(dt, now);
       if (!race.player.finished) online.sendState(race.player.car, race.player.crossings, now);
+      // Bots this machine drives keep racing for everyone else.
+      stepOnlineBots(dt);
+      sendOnlineBots(now);
     }
     audio.idle();
     composer.render();
@@ -1903,6 +1928,7 @@ function tick(now, ms) {
   if (race.remotes.length) updateRemotes(dt, now);
   if (race.online && !race.player.finished && (state === 'countdown' || state === 'racing')) {
     online.sendState(race.player.car, race.player.crossings, now);
+    sendOnlineBots(now);
   }
 
   if (state === 'countdown') {
@@ -2119,6 +2145,7 @@ function startOnlineRace(msg) {
   const me = msg.players.find((p) => p.id === online.id);
   if (!me) return;
   const circuit = getCircuit(msg.circuitId);
+  const drivesBots = msg.botDriverId === online.id;
   const entrants = msg.players.map((p) => {
     const def = getCar(p.carId);
     const isPlayer = p.id === online.id;
@@ -2131,6 +2158,19 @@ function startOnlineRace(msg) {
       remoteId: isPlayer ? null : p.id,
     };
   });
+  // Bots: AI on the bot driver's machine, relayed cars everywhere else.
+  for (const b of msg.bots || []) {
+    const def = getCar(b.carId) || CARS[0];
+    entrants.push({
+      def,
+      look: normalizeLook(def, b.look || {}),
+      name: b.name,
+      slot: b.grid,
+      botId: b.id,
+      remoteId: drivesBots ? null : b.id,
+      driverSeed: b.grid + 1,
+    });
+  }
   const setup = {
     mode: 'online',
     modeLabel: 'ONLINE',
@@ -2141,12 +2181,128 @@ function startOnlineRace(msg) {
     event: null,
     eventId: null,
   };
-  // Start on the server's beat: subtract half the measured round trip.
-  const countdown = Math.max(1, (msg.startIn - online.rtt / 2) / 1000);
   onlineRun = null;
   ui.closeAccount?.();
-  launchRace(setup, entrants, { countdown, online: { resolved: false, raceId: msg.raceId } });
-  hud.toast('ONLINE RACE', `${entrants.length} DRIVERS · ${msg.laps} LAPS`);
+  if (msg.late) {
+    launchRace(setup, entrants, { countdown: 0, online: { resolved: false, raceId: msg.raceId } });
+    joinRaceUnderWay(msg);
+  } else {
+    // Start on the server's beat: subtract half the measured round trip.
+    const countdown = Math.max(1, (msg.startIn - online.rtt / 2) / 1000);
+    launchRace(setup, entrants, { countdown, online: { resolved: false, raceId: msg.raceId } });
+    hud.toast('ONLINE RACE', `${entrants.length} DRIVERS · ${msg.laps} LAPS`);
+  }
+  race.botDriverId = msg.botDriverId || null;
+}
+
+/**
+ * A late joiner starts where the bot they replace was, with its laps done
+ * and the race clock already running.
+ */
+function joinRaceUnderWay(msg) {
+  race.goAt = Date.now() - (msg.elapsedMs || 0);
+  // Sector splits need a full lap from the line; this one starts mid-lap.
+  race.sectors = null;
+  hud.setSectors(null, 0, false);
+  const player = race.player;
+  const pose = msg.pose;
+  if (pose) {
+    const car = player.car;
+    car.reset({ x: pose.x, z: pose.z }, { x: Math.sin(pose.h), z: Math.cos(pose.h) });
+    car.speed = Math.max(0, pose.s);
+    car.vel.copy(car.forward).multiplyScalar(car.speed);
+    car.trackInfo = race.track.nearest(car.pos);
+    player.crossings = pose.c;
+    player.prevDist = car.trackInfo?.dist ?? pose.d;
+    race.partialLap = pose.c >= 1;
+    hud.setLap(Math.max(1, Math.min(race.laps, pose.c)), race.laps);
+    snapCamera();
+  }
+  for (const [id, state] of Object.entries(msg.states || {})) {
+    race.remotes.find((r) => r.remote.id === id)?.remote.track.push(state);
+  }
+  hud.toast('YOU JOINED THE RACE', msg.replaced ? `TOOK ${msg.replaced.name.toUpperCase()}'S SEAT` : 'GO GO GO');
+}
+
+/** Run the bots this machine drives while the race screen is paused. */
+function stepOnlineBots(dt) {
+  if (!race?.online || race.botDriverId !== online.id) return;
+  const bots = race.ai.filter((r) => r.botId);
+  if (!bots.length) return;
+  race.botAcc = (race.botAcc || 0) + dt;
+  let steps = 0;
+  while (race.botAcc >= FIXED && steps < 32) {
+    for (const racer of bots) {
+      racer.car.update(FIXED, racer.driver.update(FIXED, race.racers.map((r) => r.car)), race.track);
+    }
+    trackCrossings();
+    race.botAcc -= FIXED;
+    steps++;
+  }
+  for (const racer of bots) racer.car.interpolate(race.botAcc / FIXED);
+}
+
+function sendOnlineBots(now) {
+  if (race.botDriverId !== online.id) return;
+  const bots = race.ai.filter((r) => r.botId && !r.finished);
+  if (bots.length) online.sendBots(bots, now);
+}
+
+/**
+ * Hand the bots to whoever the server names. On this machine that turns
+ * relayed bot cars into AI drivers (from where they are now), or back.
+ */
+function setBotDriver(id) {
+  if (!race?.online || race.roamWorld) return;
+  race.botDriverId = id;
+  const mine = id === online.id && !race.player.finished;
+  for (const racer of race.racers) {
+    if (!racer.botId || racer.finished) continue;
+    const car = racer.car;
+    if (mine && racer.remote) {
+      car.isRemote = false;
+      racer.crossings = racer.remote.crossings;
+      racer.prevDist = car.trackInfo?.dist ?? racer.remote.dist;
+      racer.remote = null;
+      racer.driver = createAiDriver(car, race.track, race.difficulty, racer.botSeed, racer.name);
+      car.prevPos.copy(car.pos);
+      car.prevHeading = car.heading;
+    } else if (!mine && racer.driver) {
+      car.isRemote = true;
+      racer.driver = null;
+      racer.remote = {
+        id: racer.botId, track: new RemoteTrack(), crossings: racer.crossings, dist: racer.prevDist, left: false,
+      };
+    }
+  }
+  race.ai = race.racers.filter((r) => r.driver);
+  race.remotes = race.racers.filter((r) => r.remote);
+}
+
+/** Remove a car from the race (a driver left or a bot was replaced). */
+function removeRacer(racer) {
+  racer.car.dispose();
+  race.racers = race.racers.filter((r) => r !== racer);
+  race.remotes = race.remotes.filter((r) => r !== racer);
+  race.ai = race.ai.filter((r) => r !== racer);
+  race.totalRacers = race.racers.length;
+}
+
+/** Someone joined mid-race in place of a bot: swap the car where it was. */
+function takeOverBot(msg) {
+  if (!race?.online || race.roamWorld || race.online.resolved) return;
+  const bot = race.racers.find((r) => r.botId === msg.botId);
+  const pose = msg.pose || (bot ? {
+    x: bot.car.pos.x, z: bot.car.pos.z, h: bot.car.heading, s: bot.car.speed,
+    d: bot.prevDist, c: bot.remote?.crossings ?? bot.crossings, f: 0,
+  } : null);
+  if (bot) removeRacer(bot);
+  const point = pose ? { x: pose.x, z: pose.z } : race.track.gridSlot(0).point;
+  const tangent = pose ? { x: Math.sin(pose.h), z: Math.cos(pose.h) } : race.track.gridSlot(0).tangent;
+  const racer = addRemoteRacer(msg.player, point, tangent);
+  race.totalRacers = race.racers.length;
+  if (pose) racer.remote.track.push(pose);
+  if (state === 'racing') hud.toast(`${msg.player.name.toUpperCase()} JOINED`, bot ? `TOOK ${bot.name.toUpperCase()}'S SEAT` : '');
 }
 
 /* ───────────────────────── shared city roam ───────────────────────── */
@@ -2201,14 +2357,19 @@ function startRoam(room) {
 
 /** Build a remote racer for a driver who joins the city while we are driving. */
 function addRoamRemote(player) {
-  const def = getCar(player.carId) || CARS[0];
-  const look = normalizeLook(def, player.look || {});
-  const car = new Car(scene, def, look);
   const near = race.roamWorld.surface(
     race.player.car.pos.x + (Math.random() - 0.5) * 24,
     race.player.car.pos.z + (Math.random() - 0.5) * 24,
   );
-  car.reset(new THREE.Vector3(near.x, 0, near.z), new THREE.Vector3(near.tx, 0, near.tz));
+  return addRemoteRacer(player, new THREE.Vector3(near.x, 0, near.z), new THREE.Vector3(near.tx, 0, near.tz));
+}
+
+/** A relayed car for another driver, placed at a point facing `tangent`. */
+function addRemoteRacer(player, point, tangent) {
+  const def = getCar(player.carId) || CARS[0];
+  const look = normalizeLook(def, player.look || {});
+  const car = new Car(scene, def, look);
+  car.reset(point, tangent);
   car.isRemote = true;
   car.model.setNight(race.conditions?.time === 'night');
   effects.attachFlames(car);
@@ -2284,10 +2445,11 @@ function onlineResult(final) {
   const player = race.player;
   const standings = final
     ? final.results.map((r) => {
-      const racer = r.id === online.id ? player : race.remotes.find((x) => x.remote.id === r.id);
+      const racer = r.id === online.id ? player
+        : race.racers.find((x) => x.remote?.id === r.id || x.botId === r.id);
       return {
         position: r.position,
-        name: r.id === online.id ? store.name : r.name,
+        name: r.id === online.id ? store.name : r.bot ? `${r.name} · BOT` : r.name,
         isPlayer: r.id === online.id,
         color: racer?.color,
         finished: r.finished,
@@ -2296,7 +2458,7 @@ function onlineResult(final) {
     })
     : ordered.map((racer, index) => ({
       position: index + 1,
-      name: racer.name,
+      name: racer.botId ? `${racer.name} · BOT` : racer.name,
       isPlayer: racer.isPlayer,
       color: racer.color,
       finished: racer.finished,
@@ -2436,15 +2598,19 @@ function syncOnlineCar(force = false) {
 
 async function handleOnline(action, payload = {}) {
   if (action === 'connect') {
-    if (!auth.isAccount) {
+    if (!auth.available) {
       ui.renderOnline(online, auth, store);
       return;
     }
     syncOnlineCar(true);
-    loadRanked();
-    loadFriends();
+    if (auth.isAccount) {
+      loadRanked();
+      loadFriends();
+    }
+    lastConnectTry = Date.now();
     await online.connect();
     ui.renderOnline(online, auth, store);
+    ui.renderLive(online);
     return;
   }
   if (!online.connected) {
@@ -2460,6 +2626,11 @@ async function handleOnline(action, payload = {}) {
   else if (action === 'start') online.startRace();
   else if (action === 'config') online.configure(payload);
   else if (action === 'list') online.listRooms();
+  else if (action === 'quickpublic') {
+    // From the LIVE panel: open the ONLINE tab and find a race right away.
+    if (state === 'garage' && ui.tab !== 'online') ui.setTab('online');
+    online.quickMatch();
+  }
 }
 
 // Invite links (?room=CODE): open the ONLINE tab and join once connected.
@@ -2476,28 +2647,34 @@ if (pendingRoom) {
 function tryPendingRoom() {
   if (!pendingRoom || state !== 'garage') return;
   if (ui.tab !== 'online') ui.setTab('online');
-  if (!auth.isAccount) {
-    ui.notice(`Sign in to join room ${pendingRoom}`, 'ok');
-    return;
-  }
   if (online.connected && !online.room) {
     online.joinRoom(pendingRoom);
     pendingRoom = null;
   }
 }
 
-// Keep the public room list fresh while the lobby screen is open.
+// Everyone who opens the game is connected to the lobby (as a guest when
+// signed out), so the LIVE panel shows who is online and which races run.
+let lastConnectTry = 0;
 setInterval(() => {
-  if (ui.tab === 'online' && online.connected && !online.room && state === 'garage') online.listRooms();
-}, 6000);
+  if (state !== 'garage' || !store?.profile) return;
+  // A hidden tab neither needs the list nor should spend server requests.
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (online.connected) {
+    if (online.room?.state !== 'racing') online.listRooms();
+  } else if (auth.available && online.status === 'offline' && Date.now() - lastConnectTry > 20000) {
+    handleOnline('connect');
+  }
+}, 5000);
 // Friends' online status while the ONLINE tab is open.
 setInterval(() => {
   if (ui.tab === 'online' && auth.isAccount && state === 'garage' && online.room?.state !== 'racing') loadFriends();
 }, 12000);
 
 online.on('status', () => {
-  if (online.connected && !online.room) online.listRooms();
+  if (online.connected) online.listRooms();
   ui.renderOnline(online, auth, store);
+  ui.renderLive(online);
   tryPendingRoom();
 });
 online.on('rating', (msg) => {
@@ -2575,6 +2752,7 @@ async function loadRanked() {
 
 online.on('broadcast', (msg) => ui.notice(`📢 ${msg.message}`, 'ok', 9000));
 online.on('rooms', () => {
+  ui.renderLive(online);
   if (!online.room) ui.renderOnline(online, auth, store);
 });
 online.on('room', (room) => {
@@ -2608,12 +2786,11 @@ online.on('left', (msg) => {
   if (!race) return;
   const racer = race.remotes.find((r) => r.remote.id === msg.id);
   if (!racer) return;
-  racer.car.dispose();
-  race.racers = race.racers.filter((r) => r !== racer);
-  race.remotes = race.remotes.filter((r) => r !== racer);
-  race.totalRacers = race.racers.length;
+  removeRacer(racer);
   if (state === 'racing') hud.toast(`${racer.name} LEFT`, '');
 });
+online.on('takeover', (msg) => takeOverBot(msg));
+online.on('botdriver', (msg) => setBotDriver(msg.id));
 online.on('results', (msg) => applyOnlineResults(msg));
 
 /* ───────────────────────── events / boot ───────────────────────── */

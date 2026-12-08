@@ -127,10 +127,16 @@ test('health advertises multiplayer', async () => {
   assert.equal((await res.json()).multiplayer, true);
 });
 
-test('the lobby refuses signed-out and cross-site connections', async () => {
-  assert.equal((await connect()).status, 401);
+test('signed-out visitors join as guests; cross-site connections are refused', async () => {
+  const guest = await connect();
+  assert.equal(guest.status, 101);
+  const welcome = await guest.next('welcome');
+  assert.equal(welcome.guest, true);
+  assert.match(welcome.name, /^Guest \d{4}$/);
+  guest.end();
   const cookie = await register('mpguard');
   assert.equal((await connect({ cookie, origin: 'https://evil.example' })).status, 403);
+  assert.equal((await connect({ origin: 'https://evil.example' })).status, 403);
 });
 
 test('two signed-in players meet in a private room over real WebSockets', async () => {

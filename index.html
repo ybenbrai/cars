@@ -242,7 +242,7 @@
             <button class="tab" data-tab="custom" role="tab">CUSTOMIZE</button>
             <button class="tab" data-tab="race" role="tab">RACE</button>
             <button class="tab" data-tab="career" role="tab">CAREER</button>
-            <button class="tab" data-tab="online" role="tab">ONLINE</button>
+            <button class="tab" data-tab="online" role="tab">ONLINE <span class="tab-live hidden" id="tabLive"></span></button>
             <button class="tab" data-tab="profile" role="tab">PROFILE</button>
           </nav>
 
@@ -321,6 +321,7 @@
             </div>
             <div class="stage-hint"><span class="drag-icon">↔</span> DRAG TO ROTATE</div>
           </div>
+          <aside class="live-now hidden" id="liveNow" aria-live="polite"></aside>
           <div class="stage-stats" id="stageStats"></div>
           <div class="stage-actions">
             <button class="btn ghost" id="btnStageAction">EQUIPPED</button>

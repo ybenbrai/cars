@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Four new cars built from real 3D models: Nordvik Aegis R, Ashcombe Spectre LM
+  and Morelli Vento R (hypercars) and Longhorn Outlaw GT (muscle).
+- Everyone who opens the game is now connected to the online lobby. Signed-out
+  players race as guests with a temporary name.
+- A LIVE panel on the garage screen shows how many drivers are online, who they
+  are, which races are running and a JOIN NOW button for each. The ONLINE tab
+  shows the online count too.
+- Online races fill empty seats with bots, so one driver can start right away.
+  A player who joins later takes over the last-placed bot mid-race, at its
+  position and lap. QUICK MATCH jumps into a running public race when no lobby
+  is waiting. Hosts can switch bots off for humans-only races.
+- The ONLINE tab lists live races (with TAKE A BOT'S SEAT) and who is online.
+
 ### Fixed
 
 - Headlights now actually light the road at night. The player's two spot beams

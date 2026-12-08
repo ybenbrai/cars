@@ -52,6 +52,8 @@ function harness() {
 function raceReady(h, count = 2) {
   const conns = Array.from({ length: count }, (_, i) => h.connect(`d${i}`));
   h.send(conns[0], { type: 'create', public: false, circuitId: 'neon-city' });
+  // These races are humans only; bot races have their own tests below.
+  h.send(conns[0], { type: 'config', bots: false });
   const code = conns[0].last('room').room.code;
   for (const c of conns.slice(1)) {
     h.send(c, { type: 'join', code });
@@ -415,4 +417,172 @@ test('public room list shows open public lobbies only', async () => {
   assert.equal(list.length, 1);
   assert.equal(list[0].players, 1);
   assert.ok(list[0].host);
+});
+
+/* ───────────── guests, bots, late joins and presence ───────────── */
+
+function soloBotRace(h) {
+  const host = h.connect('host');
+  h.send(host, { type: 'create', public: true, circuitId: 'neon-city' });
+  h.send(host, { type: 'start' });
+  const start = host.last('start');
+  h.advance(COUNTDOWN_MS);
+  return { host, start, code: host.last('room').room.code };
+}
+
+test('one driver can start straight away with bots filling the grid', () => {
+  const h = harness();
+  const { host, start } = soloBotRace(h);
+  assert.equal(start.players.length, 1);
+  assert.equal(start.bots.length, ROOM_SIZE - 1);
+  assert.deepEqual([...start.players, ...start.bots].map((p) => p.grid).sort(), [0, 1, 2, 3, 4, 5]);
+  assert.equal(start.botDriverId, host.id);
+  assert.equal(host.last('room').room.state, 'racing');
+});
+
+test('humans-only rooms still need two drivers', () => {
+  const h = harness();
+  const a = h.connect('a');
+  h.send(a, { type: 'create' });
+  h.send(a, { type: 'config', bots: false });
+  assert.equal(a.last('room').room.canStart, false);
+  h.send(a, { type: 'start' });
+  assert.equal(a.last('error').message, 'Waiting for at least one more driver.');
+});
+
+test('only the bot driver can move bots, and the moves are relayed', () => {
+  const h = harness();
+  const { host, start, code } = soloBotRace(h);
+  const late = h.connect('late');
+  h.send(late, { type: 'join', code });
+  const bot = start.bots.find((b) => !late.last('start').replaced || b.id !== late.last('start').replaced.id);
+  h.advance(100);
+  h.send(late, { type: 'bots', s: [[bot.id, 1, 2, 0, 10, 5, 1, 0]] });
+  assert.equal(host.all('state').length, 0); // late is not the bot driver
+  h.send(host, { type: 'bots', s: [[bot.id, 1, 2, 0, 10, 5, 1, 0], ['nope', 1, 1, 0, 0, 0, 0, 0], [bot.id, NaN]] });
+  const relayed = late.all('state').filter((m) => m.id === bot.id);
+  assert.equal(relayed.length, 1);
+  assert.equal(relayed[0].c, 1);
+});
+
+test('a late joiner takes over the last-placed bot mid-race', () => {
+  const h = harness();
+  const { host, start, code } = soloBotRace(h);
+  // Every bot reports a position; the one furthest back has covered least.
+  const rows = start.bots.map((b, i) => [b.id, i, i, 0, 20, 100 + i * 50, 1, 0]);
+  h.send(host, { type: 'bots', s: rows });
+  const last = start.bots[0];
+  const late = h.connect('late');
+  h.advance(2000);
+  h.send(late, { type: 'join', code });
+  const joined = late.last('start');
+  assert.equal(joined.late, true);
+  assert.equal(joined.replaced.id, last.id);
+  assert.equal(joined.pose.d, 100);
+  assert.equal(joined.elapsedMs, 2000);
+  assert.equal(joined.bots.length, ROOM_SIZE - 2);
+  assert.ok(joined.states[host.id] === undefined); // host has not sent a state yet
+  const takeover = host.last('takeover');
+  assert.equal(takeover.botId, last.id);
+  assert.equal(takeover.player.name, 'late');
+  // The newcomer races in the bot's grid slot.
+  assert.equal(host.last('room').room.players.find((p) => p.name === 'late').grid, last.grid);
+});
+
+test('quick match drops into a public race under way when no lobby is open', () => {
+  const h = harness();
+  const { code } = soloBotRace(h);
+  const c = h.connect('c');
+  h.send(c, { type: 'quick' });
+  assert.equal(c.last('start').late, true);
+  assert.equal(c.last('room').room.code, code);
+});
+
+test('bots pass to another driver when the bot driver finishes or leaves', () => {
+  const h = harness();
+  const { host, code } = soloBotRace(h);
+  const late = h.connect('late');
+  h.send(late, { type: 'join', code });
+  h.send(host, { type: 'forfeit' });
+  assert.equal(late.last('botdriver').id, late.id);
+  assert.equal(h.lobby.rooms.get(code).botDriverId, late.id);
+});
+
+test('results rank bots by finish time and distance, and bots are never rated', () => {
+  const h = harness();
+  let rated = null;
+  h.lobby.onRaceResults = (room, finishers) => { rated = finishers.map((m) => m.name); };
+  const { host, start } = soloBotRace(h);
+  const [b0, b1] = start.bots;
+  h.send(host, { type: 'bots', s: [[b1.id, 0, 0, 0, 10, 300, 2, 0]] });
+  h.advance(120_000);
+  h.send(host, { type: 'botfinish', id: b0.id });
+  h.advance(1000);
+  h.send(host, { type: 'finish', bestLap: null });
+  const results = host.last('results');
+  assert.equal(results.results[0].id, b0.id);
+  assert.equal(results.results[0].bot, true);
+  assert.equal(results.results[1].id, host.id);
+  assert.equal(results.results[2].id, b1.id); // furthest of the unfinished bots
+  assert.equal(results.total, ROOM_SIZE);
+  assert.equal(rated, null); // a single human is never rated
+});
+
+test('guests never replace each other and are never rated', () => {
+  const h = harness();
+  let rated = null;
+  h.lobby.onRaceResults = (room, finishers) => { rated = finishers.map((m) => m.name); };
+  const mk = (name, guest) => {
+    const conn = {
+      id: `g_${name}`, userId: guest ? `guest_${name}` : `u_${name}`, username: name, guest, inbox: [],
+      send(m) { this.inbox.push(m); }, close() { this.closed = true; },
+      last(type) { return [...this.inbox].reverse().find((m) => m.type === type); },
+    };
+    h.lobby.connect(conn);
+    return conn;
+  };
+  const g1 = mk('Guest 1111', true);
+  const g2 = mk('Guest 2222', true);
+  const acc = mk('alice', false);
+  assert.equal(g1.closed, undefined);
+  assert.equal(g1.last('welcome').guest, true);
+  h.send(acc, { type: 'create', circuitId: 'neon-city' });
+  h.send(acc, { type: 'config', bots: false });
+  const { code } = acc.last('room').room;
+  for (const g of [g1, g2]) {
+    h.send(g, { type: 'join', code });
+    h.send(g, { type: 'ready', ready: true });
+  }
+  assert.equal(acc.last('room').room.players.find((p) => p.name === 'Guest 1111').guest, true);
+  h.send(acc, { type: 'start' });
+  h.advance(COUNTDOWN_MS + 120_000);
+  for (const c of [acc, g1, g2]) h.send(c, { type: 'finish', bestLap: null });
+  assert.equal(rated, null); // only one account finished
+});
+
+test('the live list shows public races, joinable seats and everyone online', () => {
+  const h = harness();
+  const { code } = soloBotRace(h);
+  const watcher = h.connect('watcher');
+  h.send(watcher, { type: 'list' });
+  const msg = watcher.last('rooms');
+  assert.equal(msg.rooms.length, 0); // no lobby waiting
+  assert.equal(msg.live.length, 1);
+  assert.equal(msg.live[0].code, code);
+  assert.equal(msg.live[0].joinable, true);
+  assert.equal(msg.live[0].bots, ROOM_SIZE - 1);
+  assert.equal(msg.presence.total, 2);
+  const host = msg.presence.players.find((p) => p.name === 'host');
+  assert.equal(host.status, 'racing');
+  assert.equal(host.code, code);
+  assert.equal(msg.presence.players.find((p) => p.name === 'watcher').status, 'menu');
+});
+
+test('private room codes are not revealed in the presence list', () => {
+  const h = harness();
+  const a = h.connect('a');
+  h.send(a, { type: 'create', public: false });
+  h.send(a, { type: 'list' });
+  assert.equal(a.last('rooms').presence.players[0].code, null);
+  assert.equal(a.last('rooms').live.length, 0);
 });

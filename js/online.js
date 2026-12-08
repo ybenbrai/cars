@@ -1,14 +1,16 @@
 // Online multiplayer client: a thin WebSocket wrapper around the lobby
 // protocol served by `server.mjs` at /api/mp.
 //
-// Online play needs the bundled Node server and a signed-in account; on a
-// static host (GitHub Pages) the ONLINE tab explains that instead.
+// Online play needs the game server (Node or Cloudflare). Signed-out players
+// join as guests; on a static host (GitHub Pages) the ONLINE tab explains
+// that online play is unavailable.
 
 export const FLAG_BOOST = 1;
 export const FLAG_DRIFT = 2;
 export const FLAG_BRAKE = 4;
 
 const SEND_HZ = 15;
+const BOT_HZ = 10;
 
 export class OnlineClient {
   constructor({ url } = {}) {
@@ -25,6 +27,12 @@ export class OnlineClient {
     this.rtt = 0;
     this.pingTimer = null;
     this.pendingCar = null;
+    this.guest = false;
+    this.name = '';
+    this.publicRooms = [];
+    this.liveRaces = [];
+    this.presence = { total: 0, guests: 0, players: [] };
+    this.lastBotSend = 0;
   }
 
   on(type, fn) {
@@ -57,6 +65,8 @@ export class OnlineClient {
         try { msg = JSON.parse(event.data); } catch { return; }
         if (msg.type === 'welcome') {
           this.id = msg.id;
+          this.guest = !!msg.guest;
+          this.name = msg.name || '';
           this.status = 'online';
           this.emit('status', this.status);
           if (this.pendingCar) this.send(this.pendingCar);
@@ -73,7 +83,7 @@ export class OnlineClient {
         this.status = 'offline';
         this.stopPing();
         if (event.code === 4000) this.lastError = event.reason || 'Connected from another tab.';
-        else if (!settled) this.lastError = 'Could not reach the online lobby. Sign in and make sure you are on the game server.';
+        else if (!settled) this.lastError = 'Could not reach the online lobby. Check your connection and try again.';
         else if (event.code !== 1000) this.lastError = 'Lost connection to the online lobby.';
         this.emit('room', null);
         this.emit('status', this.status);
@@ -113,6 +123,8 @@ export class OnlineClient {
         break;
       case 'rooms':
         this.publicRooms = Array.isArray(msg.rooms) ? msg.rooms : [];
+        this.liveRaces = Array.isArray(msg.live) ? msg.live : [];
+        if (msg.presence && typeof msg.presence === 'object') this.presence = msg.presence;
         this.emit('rooms', this.publicRooms);
         break;
       case 'pong':
@@ -150,6 +162,22 @@ export class OnlineClient {
   startRace() { return this.send({ type: 'start' }); }
   finish(bestLap) { return this.send({ type: 'finish', bestLap }); }
   forfeit() { return this.send({ type: 'forfeit' }); }
+  botFinish(id) { return this.send({ type: 'botfinish', id }); }
+
+  /** Throttled positions of the bots this player drives, in one message. */
+  sendBots(racers, now = performance.now()) {
+    if (!racers.length || now - this.lastBotSend < 1000 / BOT_HZ) return;
+    this.lastBotSend = now;
+    const round = (v, p = 100) => Math.round(v * p) / p;
+    this.send({
+      type: 'bots',
+      s: racers.map(({ botId, car, crossings }) => [
+        botId, round(car.pos.x), round(car.pos.z), round(car.heading, 1000), round(car.speed, 10),
+        round(car.trackInfo?.dist ?? 0, 10), crossings,
+        (car.boosting ? FLAG_BOOST : 0) | (car.drifting ? FLAG_DRIFT : 0) | (car.braking ? FLAG_BRAKE : 0),
+      ]),
+    });
+  }
 
   /** Throttled position update for the local car. */
   sendState(car, crossings, now = performance.now(), force = false) {

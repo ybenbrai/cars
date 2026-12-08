@@ -47,7 +47,7 @@ const AUTH_WINDOW_MS = 60 * 1000;
 const AUTH_ATTEMPTS = 30;
 
 const MP_PATH = '/api/mp';
-const MP_PER_IP = 8; // simultaneous online connections per address
+const MP_PER_IP = 16; // simultaneous online connections per address
 const MP_MSG_RATE = 80; // messages per second before a client is dropped
 const MAX_REPLAYS = 40; // keep the newest online race recordings
 
@@ -693,9 +693,13 @@ export function createStaticServer({
     }
     let user = null;
     try { user = await currentUser(req); } catch { /* treated as signed out */ }
+    // Signed-out visitors race as a guest with a server-picked name.
     if (!user) {
-      rejectUpgrade(socket, 401, 'Unauthorized');
-      return;
+      user = {
+        id: `guest_${randomBytes(6).toString('hex')}`,
+        username: `Guest ${1000 + (randomBytes(2).readUInt16BE(0) % 9000)}`,
+        guest: true,
+      };
     }
     const ip = req.socket.remoteAddress || 'local';
     if ((perIp.get(ip) || 0) >= MP_PER_IP) {
@@ -707,6 +711,7 @@ export function createStaticServer({
       id: `p_${randomBytes(6).toString('hex')}`,
       userId: user.id,
       username: user.username,
+      guest: !!user.guest,
       send: (message) => ws?.send(JSON.stringify(message)),
       close: (code, reason) => ws?.close(code, reason),
     };

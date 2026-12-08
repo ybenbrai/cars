@@ -34,6 +34,16 @@ const LAP_CHOICES = [2, 3, 4, 5];
 // test runway never appear as a race venue.
 const ONLINE_CIRCUITS = CIRCUITS.filter((c) => !c.practiceOnly);
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I
+// Bots fill the empty seats of an online race so one driver can start at
+// once; anyone who arrives later takes a bot's seat mid-race. The driving
+// itself runs on one player's machine (the bot driver) and is relayed.
+export const BOT_STATE_RATE = 20; // bot batches per second from the driver
+const BOT_NAMES = [
+  'Rook', 'Vega', 'Kasumi', 'Brannigan', 'Ortega', 'Lindqvist', 'Mazur', 'Okafor',
+  'Tanaka', 'Duval', 'Reyes', 'Novak', 'Haddad', 'Sorensen', 'Ivanova', 'Moreau',
+];
+// How many drivers (accounts and guests) the live panel lists at most.
+const PRESENCE_LIMIT = 40;
 
 const finite = (v, lo, hi) => Number.isFinite(v) && v >= lo && v <= hi;
 const round2 = (v) => Math.round(v * 100) / 100;
@@ -66,7 +76,7 @@ export class Lobby {
   connect(conn) {
     // One live connection per account: a second tab replaces the first.
     for (const other of this.players.values()) {
-      if (other.conn.userId === conn.userId) {
+      if (!conn.guest && other.conn.userId === conn.userId) {
         this.disconnect(other.conn);
         other.conn.close(4000, 'Signed in from another tab.');
       }
@@ -88,7 +98,9 @@ export class Lobby {
       rate: { start: 0, count: 0 },
     };
     this.players.set(conn.id, player);
-    conn.send({ type: 'welcome', id: conn.id, name: player.name, roomSize: ROOM_SIZE });
+    conn.send({
+      type: 'welcome', id: conn.id, name: player.name, guest: !!conn.guest, roomSize: ROOM_SIZE,
+    });
     return player;
   }
 
@@ -114,9 +126,13 @@ export class Lobby {
       case 'ready': return this.setReady(player, !!message.ready);
       case 'start': return this.startRace(player);
       case 'state': return this.relayState(player, message);
+      case 'bots': return this.relayBots(player, message);
+      case 'botfinish': return this.botFinish(player, message);
       case 'finish': return this.finish(player, message);
       case 'forfeit': return this.forfeit(player);
-      case 'list': return conn.send({ type: 'rooms', rooms: this.publicRooms() });
+      case 'list': return conn.send({
+        type: 'rooms', rooms: this.publicRooms(), live: this.liveRaces(), presence: this.presence(),
+      });
       case 'ping': return conn.send({ type: 'pong', t: message.t });
       default: return undefined;
     }
@@ -149,6 +165,10 @@ export class Lobby {
       laps: LAP_CHOICES.includes(circuit.laps) ? circuit.laps : 3,
       state: 'lobby',
       members: [],
+      // Empty seats are filled with bots at the start (host can turn it off).
+      fillBots: true,
+      bots: [],
+      botDriverId: null,
       startedAt: 0,
       firstFinishAt: 0,
       timer: null,
@@ -164,6 +184,8 @@ export class Lobby {
     const room = this.rooms.get(code);
     if (!room) return this.error(player, 'No room with that code.');
     if (player.room === room) return this.broadcastRoom(room);
+    // A race under way can still be joined by taking over one of its bots.
+    if (room.state === 'racing' && room.mode !== 'roam') return this.takeBotSeat(player, room);
     // The shared city is always open; only race lobbies reject late joiners.
     if (room.state !== 'lobby' && room.mode !== 'roam') return this.error(player, 'That race has already started.');
     if (room.members.length >= ROOM_SIZE) return this.error(player, 'That room is full.');
@@ -181,7 +203,12 @@ export class Lobby {
       if (room === player.room) continue;
       if (!best || room.members.length > best.members.length) best = room;
     }
-    if (!best) return this.createRoom(player, { isPublic: true });
+    if (!best) {
+      // No lobby waiting: jump into a public race under way instead.
+      const live = [...this.rooms.values()].find((r) => r.isPublic && this.freeBotSeat(r));
+      if (live) return this.takeBotSeat(player, live);
+      return this.createRoom(player, { isPublic: true });
+    }
     this.leaveRoom(player);
     this.addToRoom(best, player);
     return best;
@@ -253,6 +280,7 @@ export class Lobby {
       this.broadcast(room, { type: 'left', id: player.id });
     } else if (room.state === 'countdown' || room.state === 'racing') {
       this.broadcast(room, { type: 'left', id: player.id });
+      this.assignBotDriver(room);
       this.checkRaceOver(room);
     }
     if (this.rooms.has(room.code)) this.broadcastRoom(room);
@@ -265,7 +293,7 @@ export class Lobby {
     this.rooms.delete(room.code);
   }
 
-  configure(player, { circuitId, laps, public: isPublic }) {
+  configure(player, { circuitId, laps, public: isPublic, bots }) {
     const room = player.room;
     if (!room || room.hostId !== player.id) return this.error(player, 'Only the host can change the race.');
     if (room.state !== 'lobby') return undefined;
@@ -279,6 +307,7 @@ export class Lobby {
       room.laps = laps;
     }
     if (isPublic !== undefined) room.isPublic = !!isPublic;
+    if (bots !== undefined) room.fillBots = !!bots;
     // A changed race needs everyone to confirm again.
     for (const m of room.members) if (m.id !== room.hostId) m.ready = false;
     this.broadcastRoom(room);
@@ -294,7 +323,7 @@ export class Lobby {
 
   canStart(room) {
     return room.state === 'lobby'
-      && room.members.length >= 2
+      && (room.members.length >= 2 || (room.fillBots && room.members.length >= 1))
       && room.members.every((m) => m.id === room.hostId || m.ready);
   }
 
@@ -302,7 +331,7 @@ export class Lobby {
     const room = player.room;
     if (!room || room.hostId !== player.id) return this.error(player, 'Only the host can start the race.');
     if (room.state !== 'lobby') return undefined;
-    if (room.members.length < 2) return this.error(player, 'Waiting for at least one more driver.');
+    if (room.members.length < 2 && !room.fillBots) return this.error(player, 'Waiting for at least one more driver.');
     if (!this.canStart(room)) return this.error(player, 'Every driver must be ready.');
 
     room.state = 'countdown';
@@ -316,6 +345,8 @@ export class Lobby {
       [order[i], order[j]] = [order[j], order[i]];
     }
     room.startedAt = this.now() + COUNTDOWN_MS;
+    // Bots take the remaining grid slots, after the humans.
+    room.bots = room.fillBots ? this.makeBots(room, ROOM_SIZE - order.length, order.length) : [];
     // Record the same fixed-rate tracks the local replay player expects. The
     // grid order is the track order, and the id lets clients fetch it later.
     room.raceId = randomBytes(8).toString('hex');
@@ -325,11 +356,16 @@ export class Lobby {
       circuitId: room.circuitId,
       laps: room.laps,
       rate: REPLAY_RATE,
-      players: order.map((m, index) => ({
-        id: m.id, name: m.name, carId: m.carId, look: { ...m.look }, grid: index,
-      })),
-      tracks: order.map(() => []),
-      latest: order.map(() => null),
+      players: [
+        ...order.map((m, index) => ({
+          id: m.id, name: m.name, carId: m.carId, look: { ...m.look }, grid: index,
+        })),
+        ...room.bots.map((b) => ({
+          id: b.id, name: b.name, carId: b.carId, look: { ...b.look }, grid: b.grid, bot: true,
+        })),
+      ],
+      tracks: [...order, ...room.bots].map(() => []),
+      latest: [...order, ...room.bots].map(() => null),
       byId: {},
       frames: 0,
       nextAt: room.startedAt,
@@ -341,6 +377,9 @@ export class Lobby {
       room.replay.byId[m.id] = index;
       this.resetRaceFields(m);
     });
+    for (const b of room.bots) room.replay.byId[b.id] = b.grid;
+    room.botDriverId = null;
+    this.assignBotDriver(room, false);
     this.broadcast(room, {
       type: 'start',
       raceId: room.raceId,
@@ -348,6 +387,8 @@ export class Lobby {
       circuitId: room.circuitId,
       laps: room.laps,
       players: order.map((m) => this.publicPlayer(m, room)),
+      bots: room.bots.map((b) => this.publicBot(b)),
+      botDriverId: room.botDriverId,
     });
     this.broadcastRoom(room);
     room.timer = this.setTimer(() => {
@@ -360,6 +401,7 @@ export class Lobby {
   }
 
   resetRaceFields(player) {
+    player.last = null;
     player.finished = false;
     player.finishMs = null;
     player.bestLap = null;
@@ -429,6 +471,7 @@ export class Lobby {
     const out = {
       type: 'state', id: player.id, x, z, h, s, d, c, f: flags,
     };
+    player.last = out;
     if (!roam) this.recordPose(room, player, out, now);
     if (roam) room.states[player.id] = out;
     for (const m of room.members) if (m !== player) m.conn.send(out);
@@ -459,6 +502,7 @@ export class Lobby {
       this.broadcast(room, { type: 'grace', ms: FINISH_GRACE_MS });
     }
     this.broadcast(room, { type: 'finished', id: player.id, timeMs: player.finishMs });
+    this.assignBotDriver(room);
     this.checkRaceOver(room);
     return undefined;
   }
@@ -473,6 +517,7 @@ export class Lobby {
       tMs: Math.max(0, now - room.startedAt), type: 'left', id: player.id,
     });
     this.broadcast(room, { type: 'left', id: player.id });
+    this.assignBotDriver(room);
     this.checkRaceOver(room);
   }
 
@@ -486,9 +531,13 @@ export class Lobby {
     if (!this.rooms.has(room.code) || (room.state !== 'racing' && room.state !== 'countdown')) return;
     this.clearTimer(room.timer);
     room.timer = null;
-    const finishers = room.members.filter((m) => m.finished).sort((a, b) => a.finishMs - b.finishMs);
-    const others = room.members.filter((m) => !m.finished);
-    const order = [...finishers, ...others];
+    const finishers = room.members.filter((m) => m.finished);
+    const entries = [...room.members, ...room.bots];
+    // Finishers by the server clock, then everyone else by distance covered.
+    const done = entries.filter((m) => m.finished).sort((a, b) => a.finishMs - b.finishMs);
+    const running = entries.filter((m) => !m.finished)
+      .sort((a, b) => this.progressOf(room, b) - this.progressOf(room, a));
+    const order = [...done, ...running];
     room.results = order.map((m, index) => ({
       id: m.id,
       name: m.name,
@@ -497,10 +546,13 @@ export class Lobby {
       finished: m.finished,
       timeMs: m.finishMs,
       bestLap: m.bestLap,
+      ...(m.bot ? { bot: true } : {}),
     }));
     const replay = this.finalizeReplay(room, this.now());
     if (replay) this.onRaceRecording?.(room, replay);
     room.state = 'lobby';
+    room.bots = [];
+    room.botDriverId = null;
     for (const m of room.members) {
       m.ready = false;
       this.resetRaceFields(m);
@@ -510,8 +562,166 @@ export class Lobby {
       replayId: replay?.id || null,
     });
     // Ranked hook (Cloudflare backend): only drivers who finished are rated.
-    if (finishers.length >= 2) this.onRaceResults?.(room, finishers);
+    // Bots and guests are never rated.
+    const rated = finishers.filter((m) => !m.conn.guest).sort((a, b) => a.finishMs - b.finishMs);
+    if (rated.length >= 2) this.onRaceResults?.(room, rated);
     this.broadcastRoom(room);
+  }
+
+  /* ───────────────────────── bots ───────────────────────── */
+
+  /** Bots for the empty grid slots, in cars like the humans brought. */
+  makeBots(room, count, firstGrid) {
+    const bots = [];
+    if (count <= 0) return bots;
+    const humanCars = room.members.map((m) => CARS.find((c) => c.id === m.carId)).filter(Boolean);
+    const categories = new Set(humanCars.map((c) => c.category));
+    let pool = CARS.filter((c) => !c.model && categories.has(c.category));
+    if (pool.length < 2) pool = CARS.filter((c) => !c.model);
+    const names = [...BOT_NAMES];
+    for (let i = 0; i < count; i++) {
+      const def = pool[randomBytes(1)[0] % pool.length];
+      const name = names.splice(randomBytes(1)[0] % names.length, 1)[0];
+      bots.push({
+        id: `b_${randomBytes(4).toString('hex')}`,
+        bot: true,
+        name,
+        carId: def.id,
+        look: normalizeLook(def, {}),
+        grid: firstGrid + i,
+        finished: false,
+        finishMs: null,
+        bestLap: null,
+        last: null,
+      });
+    }
+    return bots;
+  }
+
+  publicBot(b) {
+    return { id: b.id, name: b.name, carId: b.carId, look: b.look, grid: b.grid, bot: true };
+  }
+
+  /** Distance covered (laps and metres) from the last relayed pose. */
+  progressOf(room, entry) {
+    const circuit = CIRCUITS.find((c) => c.id === room.circuitId);
+    const pose = entry.last;
+    return pose ? pose.c * (circuit?.length || 1000) + pose.d : -1;
+  }
+
+  /**
+   * The bots are driven on one player's machine: the first driver still
+   * racing. Re-picked whenever that driver finishes, forfeits or leaves.
+   */
+  assignBotDriver(room, announce = true) {
+    if (!room.bots?.length) return;
+    const racing = room.members.find((m) => !m.finished && !m.forfeit);
+    const next = racing?.id || null;
+    if (next === room.botDriverId) return;
+    room.botDriverId = next;
+    if (announce) this.broadcast(room, { type: 'botdriver', id: next });
+  }
+
+  /** A bot still racing whose seat a newcomer can take. */
+  freeBotSeat(room) {
+    if (room.state !== 'racing' || room.mode === 'roam' || room.firstFinishAt) return null;
+    if (room.members.length >= ROOM_SIZE) return null;
+    const open = (room.bots || []).filter((b) => !b.finished);
+    if (!open.length) return null;
+    // The bot running last: the newcomer starts where it is.
+    return open.sort((a, b) => this.progressOf(room, a) - this.progressOf(room, b))[0];
+  }
+
+  /** Put a late joiner into a race under way in place of a bot. */
+  takeBotSeat(player, room) {
+    const bot = this.freeBotSeat(room);
+    if (!bot) return this.error(player, 'That race has no free seat right now.');
+    this.leaveRoom(player);
+    room.bots = room.bots.filter((b) => b !== bot);
+    player.room = room;
+    player.ready = false;
+    this.resetRaceFields(player);
+    player.grid = bot.grid;
+    player.last = bot.last;
+    room.members.push(player);
+    const now = this.now();
+    const rec = room.replay;
+    if (rec) {
+      rec.byId[player.id] = rec.byId[bot.id];
+      delete rec.byId[bot.id];
+      rec.players[bot.grid] = {
+        id: player.id, name: player.name, carId: player.carId, look: { ...player.look }, grid: bot.grid,
+      };
+      rec.events.push({ tMs: Math.max(0, now - room.startedAt), type: 'takeover', id: player.id, from: bot.id });
+    }
+    const pub = this.publicPlayer(player, room);
+    for (const m of room.members) {
+      if (m !== player) m.conn.send({ type: 'takeover', botId: bot.id, player: pub, pose: bot.last });
+    }
+    this.assignBotDriver(room);
+    player.conn.send({
+      type: 'start',
+      raceId: room.raceId,
+      late: true,
+      startIn: 0,
+      elapsedMs: Math.max(0, now - room.startedAt),
+      circuitId: room.circuitId,
+      laps: room.laps,
+      players: room.members.map((m) => this.publicPlayer(m, room)),
+      bots: room.bots.map((b) => this.publicBot(b)),
+      botDriverId: room.botDriverId,
+      replaced: { id: bot.id, name: bot.name },
+      pose: bot.last,
+      // Where everyone else is right now, so their cars do not start on the grid.
+      states: Object.fromEntries([...room.members, ...room.bots]
+        .filter((m) => m !== player && m.last).map((m) => [m.id, m.last])),
+    });
+    this.broadcastRoom(room);
+    return room;
+  }
+
+  /** Positions of every bot, sent in one batch by the bot driver. */
+  relayBots(player, msg) {
+    const room = player.room;
+    if (!room || room.botDriverId !== player.id || !Array.isArray(msg.s)) return;
+    if (room.state !== 'racing' && room.state !== 'countdown') return;
+    const now = this.now();
+    const rate = (player.botRate ||= { start: 0, count: 0 });
+    if (now - rate.start >= 1000) {
+      rate.start = now;
+      rate.count = 0;
+    }
+    if (++rate.count > BOT_STATE_RATE) return;
+    for (const row of msg.s.slice(0, ROOM_SIZE)) {
+      if (!Array.isArray(row)) continue;
+      const [id, x, z, h, s, d, c, f] = row;
+      const bot = room.bots.find((b) => b.id === id);
+      if (!bot || bot.finished) continue;
+      if (!finite(x, -1e4, 1e4) || !finite(z, -1e4, 1e4) || !finite(h, -1e3, 1e3)
+        || !finite(s, -200, 200) || !finite(d, 0, 1e5) || !Number.isInteger(c) || c < 0 || c > 100) continue;
+      const out = {
+        type: 'state', id: bot.id, x, z, h, s, d, c, f: Number.isInteger(f) ? f & 0xff : 0,
+      };
+      bot.last = out;
+      this.recordPose(room, bot, out, now);
+      for (const m of room.members) if (m !== player) m.conn.send(out);
+    }
+  }
+
+  /** The bot driver reports a bot crossing the line for the last time. */
+  botFinish(player, { id }) {
+    const room = player.room;
+    if (!room || room.botDriverId !== player.id || room.state !== 'racing') return;
+    const bot = room.bots.find((b) => b.id === id);
+    if (!bot || bot.finished) return;
+    const circuit = CIRCUITS.find((c) => c.id === room.circuitId);
+    const minMs = (((circuit?.length || 500) * room.laps) / MAX_AVG_SPEED) * 1000;
+    const now = this.now();
+    if (now - room.startedAt < minMs) return;
+    bot.finished = true;
+    bot.finishMs = Math.max(0, now - room.startedAt);
+    room.replay?.events.push({ tMs: bot.finishMs, type: 'finished', id: bot.id });
+    this.broadcast(room, { type: 'finished', id: bot.id, timeMs: bot.finishMs });
   }
 
   /* ───────────────────────── messages ───────────────────────── */
@@ -525,6 +735,7 @@ export class Lobby {
       ready: m.id === room.hostId || m.ready,
       host: m.id === room.hostId,
       grid: m.grid,
+      ...(m.conn.guest ? { guest: true } : {}),
     };
   }
 
@@ -542,6 +753,46 @@ export class Lobby {
     return out.sort((a, b) => b.players - a.players).slice(0, 20);
   }
 
+  /** Public races under way, with whether a newcomer can take a bot's seat. */
+  liveRaces() {
+    const out = [];
+    for (const room of this.rooms.values()) {
+      if (!room.isPublic || room.mode === 'roam' || room.state === 'lobby') continue;
+      const host = room.members.find((m) => m.id === room.hostId) || room.members[0];
+      const leader = Math.max(0, ...[...room.members, ...(room.bots || [])].map((m) => m.last?.c || 0));
+      out.push({
+        code: room.code, host: host?.name || '', circuitId: room.circuitId, laps: room.laps,
+        players: room.members.length, bots: (room.bots || []).filter((b) => !b.finished).length,
+        size: ROOM_SIZE, lap: Math.min(room.laps, Math.max(1, leader)), state: room.state,
+        joinable: !!this.freeBotSeat(room),
+      });
+    }
+    return out.sort((a, b) => Number(b.joinable) - Number(a.joinable) || b.players - a.players).slice(0, 20);
+  }
+
+  /** Everyone connected right now, accounts and guests, and what they do. */
+  presence() {
+    const list = [];
+    let guests = 0;
+    for (const p of this.players.values()) {
+      if (p.conn.guest) guests += 1;
+      const room = p.room;
+      const status = !room ? 'menu'
+        : room.mode === 'roam' ? 'city'
+          : room.state === 'lobby' ? 'lobby' : 'racing';
+      list.push({
+        name: p.name,
+        guest: !!p.conn.guest,
+        status,
+        // Only public rooms are shared, so private codes stay private.
+        code: room && (room.isPublic || room.mode === 'roam') ? room.code : null,
+      });
+    }
+    const order = { racing: 0, city: 1, lobby: 2, menu: 3 };
+    list.sort((a, b) => order[a.status] - order[b.status] || Number(a.guest) - Number(b.guest));
+    return { total: this.players.size, guests, players: list.slice(0, PRESENCE_LIMIT) };
+  }
+
   snapshot(room) {
     return {
       code: room.code,
@@ -553,6 +804,9 @@ export class Lobby {
       state: room.state,
       size: ROOM_SIZE,
       canStart: this.canStart(room),
+      fillBots: !!room.fillBots,
+      bots: (room.bots || []).map((b) => this.publicBot(b)),
+      botDriverId: room.botDriverId || null,
       players: room.members.map((m) => this.publicPlayer(m, room)),
       // Late roam joiners position the existing cars from this snapshot.
       ...(room.mode === 'roam' ? { states: room.states } : {}),
