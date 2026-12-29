@@ -114,6 +114,11 @@ function readJsonBody(req, limit = BODY_LIMIT) {
   });
 }
 
+/** Behind Cloudflare every visitor arrives from the same proxy, so use the address Cloudflare reports. */
+function clientIp(req) {
+  return req.headers['cf-connecting-ip'] || req.socket.remoteAddress || 'local';
+}
+
 function parseCookies(header = '') {
   const out = {};
   for (const part of header.split(';')) {
@@ -302,7 +307,7 @@ export function createStaticServer({
   }
 
   function rateLimited(req) {
-    const key = req.socket.remoteAddress || 'local';
+    const key = clientIp(req);
     const now = Date.now();
     let bucket = buckets.get(key);
     if (!bucket || now - bucket.start > AUTH_WINDOW_MS) {
@@ -701,7 +706,7 @@ export function createStaticServer({
         guest: true,
       };
     }
-    const ip = req.socket.remoteAddress || 'local';
+    const ip = clientIp(req);
     if ((perIp.get(ip) || 0) >= MP_PER_IP) {
       rejectUpgrade(socket, 429, 'Too Many Requests');
       return;
